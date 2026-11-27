@@ -7,6 +7,7 @@ namespace Pantono\Hydrator;
 use Pantono\Hydrator\Repository\EagerLoadRepository;
 use Pantono\Utilities\Model\PantonoReflectionModel;
 use Pantono\Utilities\Model\PantonoReflectionProperty;
+use Pantono\Utilities\EphemeralCacheHelper;
 
 /**
  * Raw database results scoped to one hydrator, never hydrated objects or caller projections.
@@ -16,6 +17,7 @@ use Pantono\Utilities\Model\PantonoReflectionProperty;
  */
 class RelationLoader
 {
+    private int $generation = -1;
     private const BATCH_SIZE = 500;
 
     /** @var array<string, list<Row>> */
@@ -25,6 +27,7 @@ class RelationLoader
     /** @var array<string, true> */
     private array $scanned = [];
     private bool $flushing = false;
+
     /** @param \Closure(): EagerLoadRepository $repository */
     public function __construct(private \Closure $repository)
     {
@@ -45,6 +48,7 @@ class RelationLoader
     /** @param class-string $model */
     public function hasRow(string $model, int|string $id): bool
     {
+        $this->sync();
         return array_key_exists($this->key($this->lookup($model, 'one', [], $id)), $this->results);
     }
 
@@ -53,6 +57,7 @@ class RelationLoader
      */
     public function getRow(string $model, int|string $id): ?array
     {
+        $this->sync();
         $lookup = $this->lookup($model, 'one', [], $id);
         $key = $this->key($lookup);
         if (!array_key_exists($key, $this->results)) {
@@ -74,6 +79,7 @@ class RelationLoader
      */
     public function getRows(string $model, string $kind, array $columns, int|string $id): array
     {
+        $this->sync();
         $lookup = $this->lookup($model, $kind, $columns, $id);
         $this->fetch([$lookup]);
         return $this->results[$this->key($lookup)] ?? [];
@@ -89,6 +95,7 @@ class RelationLoader
      */
     public function discover(string $model, array $row, array $relations = []): void
     {
+        $this->sync();
         $reflection = new PantonoReflectionModel($model);
         foreach ($reflection->getProperties() as $property) {
             $name = $property->getReflectionProperty()->getName();
@@ -260,5 +267,14 @@ class RelationLoader
         }
         $target = $property->getOneToOne() ?? $property->getTargetType();
         return $target && class_exists($target) ? [$target, 'one', []] : null;
+    }
+
+    private function sync(): void
+    {
+        $current = EphemeralCacheHelper::generation();
+        if ($current !== $this->generation) {
+            $this->reset();
+            $this->generation = $current;
+        }
     }
 }
